@@ -1,0 +1,140 @@
+package io.github.bllry.socialfire.bungee;
+
+import io.github.bllry.socialfire.common.Constants;
+import io.github.bllry.socialfire.common.config.Config;
+import io.github.bllry.socialfire.common.model.LinkModel;
+import net.md_5.bungee.api.*;
+import net.md_5.bungee.api.chat.TextComponent;
+import net.md_5.bungee.api.connection.ProxiedPlayer;
+import net.md_5.bungee.api.event.*;
+import net.md_5.bungee.api.plugin.*;
+import net.md_5.bungee.api.scheduler.ScheduledTask;
+import net.md_5.bungee.event.EventHandler;
+import org.bstats.bungeecord.Metrics;
+
+import java.io.*;
+import java.util.*;
+import java.util.logging.Logger;
+
+public class BungeeFire extends Plugin implements Listener {
+  public static final String CHANNEL_NAME = Constants.CHANNEL;
+  public static BungeeFire INSTANCE;
+  public static Logger LOGGER;
+  public static File DATA_DIRECTORY;
+  public static ProxyServer PROXY_SERVER;
+  public static String VERSION;
+  public static BungeeAnnouncementsManager ANNOUNCEMENT_MANAGER;
+  public static Config<ScheduledTask, ProxiedPlayer> CONFIG;
+
+  @Override public void onEnable() {
+    INSTANCE = this;
+    LOGGER = getLogger();
+    DATA_DIRECTORY = getDataFolder();
+    PROXY_SERVER = ProxyServer.getInstance();
+    VERSION = getDescription().getVersion();
+    LOGGER.info("SocialFire version " + VERSION + " is starting...");
+    ANNOUNCEMENT_MANAGER = new BungeeAnnouncementsManager();
+    LOGGER.info("Initializing config...");
+    CONFIG = new Config<>(DATA_DIRECTORY.toPath(), ANNOUNCEMENT_MANAGER);
+    try {
+      CONFIG.load();
+    } catch (IOException e) {
+      throw new RuntimeException(e);
+    }
+    CONFIG.updateLinks();
+
+    LOGGER.info("Initializing channel...");
+    PROXY_SERVER.registerChannel(CHANNEL_NAME);
+
+    LOGGER.info("Registering listeners...");
+    PROXY_SERVER.getPluginManager().registerListener(INSTANCE, this);
+
+    LOGGER.info("Initializing commands...");
+    PROXY_SERVER.getPluginManager().registerCommand(INSTANCE, new BungeeAdminCommand());
+
+    LOGGER.info("Initializing bstats...");
+    new Metrics(this, 25407);
+
+    LOGGER.info("SocialFire successfully initialized!");
+    LOGGER.info("Thanks for using SocialFire!");
+    LOGGER.info("Developed by https://github.com/bllryy/");
+  }
+
+  @Override public void onDisable() {
+    LOGGER.info("Stopping SocialFire...");
+    LOGGER.info("SocialFire stopped successfully!");
+    LOGGER.info("Bye!");
+  }
+
+  @EventHandler public void onPluginMessage(PluginMessageEvent event) {
+    if (!event.getTag().equals(CHANNEL_NAME)) {
+      return;
+    }
+    event.setCancelled(true);
+  }
+
+  public void reloadCommands() {
+    PluginManager pm = INSTANCE.getProxy().getPluginManager();
+
+    for (Map.Entry<String, LinkModel> entry : BungeeFire.CONFIG.getLinks().entrySet()) {
+      String label = entry.getKey();
+
+      if (pm.getCommands().stream().anyMatch(cmd -> cmd.getValue().getName().equalsIgnoreCase(label))) {
+        continue;
+      }
+
+      pm.registerCommand(INSTANCE, new CallbackCommand(label));
+    }
+
+    for (ProxiedPlayer player : INSTANCE.getProxy().getPlayers()) {
+      if (player.getServer() == null) {
+        continue;
+      }
+
+      player.getServer().sendData(CHANNEL_NAME, buildPluginMessage("reload"));
+    }
+  }
+
+  private byte[] buildPluginMessage(String action) {
+    try (ByteArrayOutputStream baos = new ByteArrayOutputStream(); DataOutputStream out = new DataOutputStream(baos)) {
+
+      out.writeUTF(BungeeFire.VERSION);
+      out.writeUTF(action);
+      return baos.toByteArray();
+
+    } catch (IOException e) {
+      e.printStackTrace();
+      return new byte[0];
+    }
+  }
+
+  @EventHandler public void onTabComplete(TabCompleteEvent event) {
+    String partial = event.getCursor().replaceFirst("/", "");
+
+    for (String label : BungeeFire.CONFIG.getLinks().keySet()) {
+      if (label.startsWith(partial)) {
+        event.getSuggestions().add("/" + label);
+      }
+    }
+  }
+
+  public static class CallbackCommand extends Command implements TabExecutor {
+    public CallbackCommand(String name, String... aliases) {
+      super(name, null, aliases);
+    }
+
+    @Override public void execute(CommandSender sender, String[] args) {
+      if (!(sender instanceof ProxiedPlayer player)) {
+        sender.sendMessage(new TextComponent("Only players can execute this command!"));
+        return;
+      }
+
+      LinkModel model = BungeeFire.CONFIG.getLinks().get(getName());
+      BungeeFire.ANNOUNCEMENT_MANAGER.sendAnnouncement(player, model);
+    }
+
+    @Override public Iterable<String> onTabComplete(CommandSender sender, String[] args) {
+      return Collections.emptyList();
+    }
+  }
+}

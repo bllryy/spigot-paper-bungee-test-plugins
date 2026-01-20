@@ -1,0 +1,6 @@
+name: SocialFire
+description: "Easy to use socials commands!"
+version: ${project.version}
+main: io.github.bllry.socialfire.bungee.BungeeFire
+author: "bllry & Contributors"
+api-version: "1.13"
